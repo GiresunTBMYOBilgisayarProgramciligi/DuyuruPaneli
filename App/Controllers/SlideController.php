@@ -14,7 +14,7 @@ use App\Repositories\SlideRepository;
 use App\Services\FileUploadService;
 use App\Services\QrAnalyticsService;
 use App\Validators\SlideValidator;
-use Exception;
+use Throwable;
 
 class SlideController
 {
@@ -45,12 +45,23 @@ class SlideController
         $data['userId'] = Session::getUserId();
         $file = $request->file('image');
 
+        $this->checkFileUploadError($file, 'create');
+
         $hasUploadedImage = !empty($file['tmp_name']) && is_uploaded_file($file['tmp_name']);
         $dto = SlideDTO::fromArray($data);
 
         $error = SlideValidator::validate($dto, false, $hasUploadedImage);
         if ($error !== null) {
-            Response::error($error);
+            Response::error($error, 400, [
+                'log_context' => [
+                    'title' => $dto->title,
+                    'has_uploaded_image' => $hasUploadedImage,
+                    'is_youtube' => $dto->isYouTube(),
+                    'file_name' => $file['name'] ?? null,
+                    'file_size' => $file['size'] ?? null,
+                    'file_error' => $file['error'] ?? null,
+                ]
+            ]);
         }
 
         try {
@@ -67,9 +78,14 @@ class SlideController
             $id = $this->slideRepository->create($dto, $qrData['qrSvg'], $qrData['shortCode'], $qrData['externalShortUrl'] ?? null);
             Logger::audit("Yeni afiş oluşturuldu", ['id' => $id, 'title' => $dto->title]);
             Response::success('Slide başarıyla eklendi.', ['id' => $id]);
-        } catch (Exception $e) {
-            Logger::exception($e, 'Afiş oluşturulurken hata');
-            Response::error($e->getMessage());
+        } catch (Throwable $e) {
+            Logger::exception($e, 'Afiş oluşturulurken hata', [
+                'title' => $dto->title,
+                'file_name' => $file['name'] ?? null,
+                'file_size' => $file['size'] ?? null,
+                'file_type' => $file['type'] ?? null,
+            ]);
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 
@@ -91,12 +107,22 @@ class SlideController
         }
 
         $file = $request->file('image');
+        $this->checkFileUploadError($file, 'update');
+
         $hasUploadedImage = !empty($file['tmp_name']) && is_uploaded_file($file['tmp_name']);
         $dto = SlideDTO::fromArray($data);
 
         $error = SlideValidator::validate($dto, true, $hasUploadedImage);
         if ($error !== null) {
-            Response::error($error);
+            Response::error($error, 400, [
+                'log_context' => [
+                    'id' => $id,
+                    'title' => $dto->title,
+                    'has_uploaded_image' => $hasUploadedImage,
+                    'file_name' => $file['name'] ?? null,
+                    'file_error' => $file['error'] ?? null,
+                ]
+            ]);
         }
 
         try {
@@ -130,9 +156,13 @@ class SlideController
             $this->slideRepository->update($dto, $qrSvg, $shortCode, $externalShortUrl);
             Logger::audit("Afiş güncellendi", ['id' => $dto->id, 'title' => $dto->title]);
             Response::success('Slide başarıyla güncellendi.');
-        } catch (Exception $e) {
-            Logger::exception($e, 'Afiş güncellenirken hata');
-            Response::error($e->getMessage());
+        } catch (Throwable $e) {
+            Logger::exception($e, 'Afiş güncellenirken hata', [
+                'id' => $id,
+                'file_name' => $file['name'] ?? null,
+                'file_size' => $file['size'] ?? null,
+            ]);
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 
@@ -211,5 +241,44 @@ class SlideController
 
         $this->slideRepository->updateOrder($id, $orderNumber);
         Response::success('Afiş sıralaması başarıyla güncellendi.', ['orderNumber' => $orderNumber]);
+    }
+
+    /**
+     * PHP dosya yükleme hata kodlarını denetler, loglar ve kullanıcıya anlaşılır mesaj döner
+     */
+    private function checkFileUploadError(?array $file, string $operation): void
+    {
+        if ($file === null || !isset($file['error'])) {
+            return;
+        }
+
+        $errorCode = (int)$file['error'];
+        if ($errorCode === UPLOAD_ERR_OK || $errorCode === UPLOAD_ERR_NO_FILE) {
+            return;
+        }
+
+        $uploadMax = ini_get('upload_max_filesize') ?: '2M';
+        $postMax = ini_get('post_max_size') ?: '8M';
+
+        $message = match ($errorCode) {
+            UPLOAD_ERR_INI_SIZE => "Seçilen görsel sunucu yükleme sınırını (upload_max_filesize: {$uploadMax}) aşıyor. Lütfen daha küçük boyutlu bir görsel yükleyiniz.",
+            UPLOAD_ERR_FORM_SIZE => 'Seçilen görsel form için izin verilen maksimum boyutu aşıyor.',
+            UPLOAD_ERR_PARTIAL => 'Görsel yüklemesi yarıda kesildi (bağlantı koptu). Lütfen tekrar deneyiniz.',
+            UPLOAD_ERR_NO_TMP_DIR => 'Sunucuda geçici yükleme dizini bulunamadı.',
+            UPLOAD_ERR_CANT_WRITE => 'Görsel sunucu diskine yazılamadı (yetki veya disk alanı sorunu).',
+            UPLOAD_ERR_EXTENSION => 'Sunucu PHP eklentisi dosya yüklemesini durdurdu.',
+            default => "Dosya yükleme sırasında beklenmeyen bir PHP hatası oluştu (Kod: {$errorCode}).",
+        };
+
+        Logger::channel('app')->error("Afiş görseli yükleme hatası ({$operation}): {$message}", [
+            'upload_error_code' => $errorCode,
+            'file_name' => $file['name'] ?? null,
+            'file_size' => $file['size'] ?? null,
+            'file_type' => $file['type'] ?? null,
+            'upload_max_filesize' => $uploadMax,
+            'post_max_size' => $postMax,
+        ]);
+
+        Response::error($message, 400, [], false);
     }
 }

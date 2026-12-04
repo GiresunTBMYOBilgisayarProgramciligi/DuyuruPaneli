@@ -90,6 +90,9 @@ class ImageOptimizerService
                 }
             } else {
                 if ($driver === 'tinypng') {
+                    Logger::channel('app')->warning('TinyPNG modu seçili ancak API anahtarı tanımlanmamış', [
+                        'file' => basename($filePath)
+                    ]);
                     return [
                         'success' => false,
                         'driver' => 'tinypng',
@@ -184,6 +187,10 @@ class ImageOptimizerService
      */
     public function optimizeWithGd(string $filePath, int $resizeDim = 1920, int $quality = 85): array
     {
+        if (!extension_loaded('gd')) {
+            throw new Exception("PHP GD eklentisi sunucuda aktif değil.");
+        }
+
         $origSize = filesize($filePath) ?: 0;
         $info = @getimagesize($filePath);
 
@@ -244,7 +251,9 @@ class ImageOptimizerService
         }
 
         if (!$srcImage) {
-            throw new Exception("Görsel GD tarafından işlenemedi (Desteklenmeyen format: {$mime}).");
+            $lastErr = error_get_last();
+            $errDetail = $lastErr['message'] ?? '';
+            throw new Exception("Görsel GD tarafından işlenemedi (Format: {$mime}" . ($errDetail ? ", Detay: {$errDetail}" : '') . ").");
         }
 
         // Yeniden boyutlandırma veya sıkıştırma için hedef tuval
@@ -282,9 +291,8 @@ class ImageOptimizerService
                 break;
         }
 
-        // Belleği temizle
-        imagedestroy($srcImage);
-        imagedestroy($destImage);
+        // Belleği temizle (PHP 8.0+ GdImage nesneleri otomatik serbest bırakılır)
+        unset($srcImage, $destImage);
 
         if (!$saved || !file_exists($tempOut)) {
             if (file_exists($tempOut)) {

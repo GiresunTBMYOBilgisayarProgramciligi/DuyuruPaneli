@@ -49,6 +49,28 @@ class Request
         return strcasecmp($requestedWith, 'xmlhttprequest') === 0;
     }
 
+    public function expectsJson(): bool
+    {
+        if ($this->isAjax()) {
+            return true;
+        }
+
+        $accept = strtolower((string)($this->server['HTTP_ACCEPT'] ?? ''));
+        if (str_contains($accept, 'application/json')) {
+            return true;
+        }
+
+        $uri = parse_url($this->server['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
+        return str_starts_with($uri, '/admin/ajax')
+            || str_starts_with($uri, '/api/')
+            || $uri === '/ajax.php';
+    }
+
+    public function getContentLength(): int
+    {
+        return (int)($this->server['CONTENT_LENGTH'] ?? 0);
+    }
+
     public function get(string $key, mixed $default = null): mixed
     {
         return $this->get[$key] ?? $default;

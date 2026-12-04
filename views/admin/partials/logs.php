@@ -34,19 +34,38 @@ declare(strict_types=1);
                     <label for="logLevelFilter" class="form-label small fw-bold mb-1">Seviye / Kanal</label>
                     <select id="logLevelFilter" class="form-select form-select-sm" style="border-radius: var(--radius-sm);">
                         <option value="ALL">Tüm Seviyeler</option>
-                        <option value="INFO">INFO (Bilgi)</option>
-                        <option value="WARNING">WARNING (Uyarı)</option>
+                        <option value="ALL_ERRORS">🚨 Tüm Hatalar &amp; Uyarılar</option>
                         <option value="ERROR">ERROR (Hata)</option>
                         <option value="CRITICAL">CRITICAL (Kritik)</option>
+                        <option value="WARNING">WARNING (Uyarı)</option>
+                        <option value="NOTICE">NOTICE (Not)</option>
+                        <option value="INFO">INFO (Bilgi)</option>
+                        <option value="DEBUG">DEBUG (Hata Ayıklama)</option>
+                        <option value="SYSTEM">SYSTEM (Sistem Kanalı)</option>
+                        <option value="CLIENT">CLIENT (Tarayıcı/Mobil)</option>
+                        <option value="APP">APP (Uygulama)</option>
                         <option value="AUDIT">AUDIT (Denetim)</option>
                         <option value="SECURITY">SECURITY (Güvenlik)</option>
+                        <option value="AUTH">AUTH (Oturum)</option>
+                        <option value="DATABASE">DATABASE (Veritabanı)</option>
+                        <option value="QR">QR (QR &amp; Kısa Link)</option>
+                    </select>
+                </div>
+
+                <!-- Kayıt Sayısı -->
+                <div class="col-6 col-md-2">
+                    <label for="logLimitSelect" class="form-label small fw-bold mb-1">Kayıt Limiti</label>
+                    <select id="logLimitSelect" class="form-select form-select-sm" style="border-radius: var(--radius-sm);">
+                        <option value="100">Son 100</option>
+                        <option value="200" selected>Son 200</option>
+                        <option value="500">Son 500</option>
                     </select>
                 </div>
 
                 <!-- Arama Kutusu -->
-                <div class="col-6 col-md-5">
+                <div class="col-12 col-md-3">
                     <label for="logSearchInput" class="form-label small fw-bold mb-1">Arama</label>
-                    <input type="text" id="logSearchInput" class="form-control form-control-sm" placeholder="Mesaj veya IP içinde ara..." style="border-radius: var(--radius-sm);">
+                    <input type="text" id="logSearchInput" class="form-control form-control-sm" placeholder="Mesaj, IP veya dosya ara..." style="border-radius: var(--radius-sm);">
                 </div>
             </div>
         </div>

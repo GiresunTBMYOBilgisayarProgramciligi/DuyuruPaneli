@@ -61,7 +61,7 @@ class AuthController
                 'username' => $userName,
                 'ip' => $request->getIp()
             ]);
-            Response::error('Kullanıcı adı veya şifre hatalı.', 401);
+            Response::error('Kullanıcı adı veya şifre hatalı.', 401, [], false);
         }
     }
 

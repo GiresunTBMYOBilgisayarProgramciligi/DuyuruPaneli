@@ -19,6 +19,25 @@ class AjaxController
     {
         Session::start();
 
+        // PHP post_max_size aşıldığında $_POST ve $_FILES tamamen boşaltılır
+        if ($request->isPost() && empty($_POST) && empty($_FILES) && $request->getContentLength() > 0) {
+            $postMax = ini_get('post_max_size') ?: '8M';
+            $uploadMax = ini_get('upload_max_filesize') ?: '2M';
+            Logger::channel('app')->error('POST isteği sunucu boyut sınırını (post_max_size) aştığı için reddedildi', [
+                'content_length' => $request->getContentLength(),
+                'post_max_size' => $postMax,
+                'upload_max_filesize' => $uploadMax,
+                'ip' => $request->getIp(),
+                'ua' => $request->getUserAgent(),
+            ]);
+            Response::error(
+                "Gönderilen dosya boyutu sunucunun izin verdiği maksimum POST sınırını ({$postMax}) aşıyor. Lütfen daha küçük boyutlu bir görsel seçiniz.",
+                413,
+                [],
+                false
+            );
+        }
+
         $action = (string)$request->input('functionName', $request->input('action', ''));
 
         if (empty($action)) {
@@ -59,7 +78,8 @@ class AjaxController
             'saveSlide', 'updateSlide', 'deleteSlide', 'toggleSlideStatus', 'updateSlideOrder',
             'saveAnnouncement', 'updateAnnouncement', 'deleteAnnouncement', 'toggleAnnouncementStatus', 'updateAnnouncementOrder',
             'saveUser', 'updateUser', 'deleteUser',
-            'saveSettings', 'testTinyPng', 'testShortener', 'regenerateQr'
+            'saveSettings', 'testTinyPng', 'testShortener', 'regenerateQr',
+            'logClientError'
         ], true)) {
             CsrfMiddleware::handle($request);
         }
@@ -146,6 +166,32 @@ class AjaxController
                     'files' => $files,
                     'logs' => $logs
                 ]);
+                break;
+
+            case 'logClientError':
+                $level = strtolower(trim((string)$request->input('level', 'error')));
+                $source = mb_substr(trim((string)$request->input('source', 'frontend')), 0, 120);
+                $message = mb_substr(trim((string)$request->input('message', 'Bilinmeyen istemci hatası')), 0, 500);
+                $status = (int)$request->input('status', 0);
+                $targetAction = mb_substr(trim((string)$request->input('targetAction', '')), 0, 100);
+                $details = mb_substr(trim((string)$request->input('details', '')), 0, 500);
+
+                $ctx = array_filter([
+                    'source' => $source,
+                    'http_status' => $status > 0 ? $status : null,
+                    'target_action' => $targetAction !== '' ? $targetAction : null,
+                    'details' => $details !== '' ? $details : null,
+                    'ip' => $request->getIp(),
+                ], static fn($v) => $v !== null && $v !== '');
+
+                $logMsg = "[İstemci/{$source}] {$message}";
+                if ($level === 'warning') {
+                    Logger::channel('client')->warning($logMsg, $ctx);
+                } else {
+                    Logger::channel('client')->error($logMsg, $ctx);
+                }
+
+                Response::success('İstemci hatası kaydedildi.');
                 break;
 
             // Sistem ve Optimizasyon Ayarları

@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Logger;
-use Exception;
+use Throwable;
 
 class UrlShortenerService
 {
@@ -106,7 +106,7 @@ class UrlShortenerService
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error = curl_error($ch);
-            curl_close($ch);
+            unset($ch);
 
             if ($response === false || !empty($error)) {
                 Logger::channel('qr')->warning("Bitly API cURL hatası: {$error}");
@@ -126,7 +126,7 @@ class UrlShortenerService
 
             Logger::channel('qr')->warning("Bitly API yanıt hatası (HTTP {$httpCode}): {$response}");
             return null;
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::channel('qr')->error("Bitly servisinde beklenmeyen hata: " . $e->getMessage());
             return null;
         }
@@ -190,7 +190,7 @@ class UrlShortenerService
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error = curl_error($ch);
-            curl_close($ch);
+            unset($ch);
 
             if ($response === false || !empty($error)) {
                 Logger::channel('qr')->warning("TinyURL API v2 cURL hatası: {$error}");
@@ -210,7 +210,7 @@ class UrlShortenerService
 
             Logger::channel('qr')->warning("TinyURL API v2 yanıt hatası (HTTP {$httpCode}): {$response}");
             return null;
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::channel('qr')->error("TinyURL API v2 servisinde hata: " . $e->getMessage());
             return null;
         }
@@ -239,7 +239,7 @@ class UrlShortenerService
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error = curl_error($ch);
-            curl_close($ch);
+            unset($ch);
 
             if ($response === false || !empty($error) || $httpCode !== 200) {
                 Logger::channel('qr')->warning("TinyURL anonim API hatası (HTTP {$httpCode}): {$error}");
@@ -256,7 +256,7 @@ class UrlShortenerService
             }
 
             return null;
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::channel('qr')->error("TinyURL anonim servisinde hata: " . $e->getMessage());
             return null;
         }
@@ -284,7 +284,8 @@ class UrlShortenerService
 
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
+            $isGdError = curl_error($ch);
+            unset($ch);
 
             if ($response !== false && $httpCode === 200) {
                 $shortUrl = trim((string)$response);
@@ -292,8 +293,10 @@ class UrlShortenerService
                     return $shortUrl;
                 }
             }
+            Logger::channel('qr')->warning("is.gd API hatası (HTTP {$httpCode}): {$isGdError}");
             return null;
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
+            Logger::channel('qr')->error("is.gd servisinde hata: " . $e->getMessage());
             return null;
         }
     }

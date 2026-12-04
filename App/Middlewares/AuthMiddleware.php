@@ -18,8 +18,8 @@ class AuthMiddleware
                 'uri' => $_SERVER['REQUEST_URI'] ?? ''
             ]);
 
-            if ($request->isAjax()) {
-                Response::error('Oturum süreniz dolmuş veya giriş yapmamışsınız.', 401);
+            if ($request->expectsJson()) {
+                Response::error('Oturum süreniz dolmuş veya giriş yapmamışsınız.', 401, [], false);
             } else {
                 Response::redirect('/admin/login');
             }

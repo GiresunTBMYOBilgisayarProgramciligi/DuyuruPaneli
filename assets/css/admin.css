@@ -640,6 +640,12 @@ body {
     text-transform: uppercase;
 }
 
+.badge-log-level.level-debug {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+}
+
 .badge-log-level.level-info {
     background: #e0f2fe;
     color: #0284c7;
@@ -709,6 +715,24 @@ body {
     background: #ffedd5;
     color: #c2410c;
     border-color: #fed7aa;
+}
+
+.badge-log-channel.channel-system {
+    background: #e2e8f0;
+    color: #334155;
+    border-color: #cbd5e1;
+}
+
+.badge-log-channel.channel-client {
+    background: #fce7f3;
+    color: #be185d;
+    border-color: #fbcfe8;
+}
+
+.badge-log-channel.channel-app {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-color: #bfdbfe;
 }
 
 .log-message-text {

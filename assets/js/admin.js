@@ -142,6 +142,102 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // -----------------------------------------------------------------
+    // 3b. Merkezi İstemci Hata Yakalama & Sunucu Log Bildirimi
+    // -----------------------------------------------------------------
+    const reportedClientErrors = new Set();
+    let reportedClientErrorCount = 0;
+
+    function reportClientError(source, message, details = {}, level = 'error') {
+        try {
+            const csrf = getCsrfToken();
+            if (!csrf || reportedClientErrorCount >= 15) return;
+
+            const safeMsg = String(message || 'Bilinmeyen istemci hatası').slice(0, 500);
+            const dedupKey = source + '|' + safeMsg + '|' + (details.status || '');
+            if (reportedClientErrors.has(dedupKey)) return;
+            reportedClientErrors.add(dedupKey);
+            reportedClientErrorCount++;
+
+            const payload = new FormData();
+            payload.append('functionName', 'logClientError');
+            payload.append('csrf_token', csrf);
+            payload.append('level', level);
+            payload.append('source', String(source || 'frontend').slice(0, 120));
+            payload.append('message', safeMsg);
+            if (details.status) payload.append('status', String(details.status));
+            if (details.targetAction) payload.append('targetAction', String(details.targetAction).slice(0, 100));
+
+            const extraInfo = Object.assign({}, details, {
+                viewport: window.innerWidth + 'x' + window.innerHeight,
+                online: navigator.onLine
+            });
+            delete extraInfo.status;
+            delete extraInfo.targetAction;
+            payload.append('details', JSON.stringify(extraInfo).slice(0, 500));
+
+            fetch('/admin/ajax', {
+                method: 'POST',
+                body: payload,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                keepalive: true
+            }).catch(function () {});
+        } catch (e) {}
+    }
+
+    async function parseAjaxResponse(response, targetAction) {
+        const rawText = await response.text();
+        let parsed = null;
+        try {
+            parsed = rawText ? JSON.parse(rawText) : null;
+        } catch (parseErr) {
+            parsed = null;
+        }
+
+        if (parsed && typeof parsed === 'object') {
+            if (!response.ok && !parsed.error && !parsed.message) {
+                parsed.error = 'Sunucu hatası oluştu (HTTP ' + response.status + ').';
+                reportClientError('http_error_json', parsed.error, {
+                    status: response.status,
+                    targetAction: targetAction
+                });
+            }
+            return parsed;
+        }
+
+        let friendlyError = 'Sunucu beklenmeyen bir yanıt döndürdü (HTTP ' + response.status + ').';
+        if (response.status === 413) {
+            friendlyError = 'Yüklenen dosya boyutu sunucu limitini aşıyor (HTTP 413). Lütfen daha küçük bir dosya seçiniz.';
+        } else if (response.status === 401 || response.status === 403) {
+            friendlyError = 'Oturum süreniz dolmuş veya güvenlik doğrulaması başarısız (HTTP ' + response.status + '). Sayfayı yenileyip tekrar deneyiniz.';
+        } else if (response.status >= 500) {
+            friendlyError = 'Sunucu tarafında beklenmeyen bir hata oluştu (HTTP ' + response.status + ').';
+        }
+
+        reportClientError('http_non_json', friendlyError, {
+            status: response.status,
+            statusText: response.statusText || '',
+            targetAction: targetAction,
+            snippet: rawText ? rawText.replace(/\s+/g, ' ').slice(0, 220) : '(boş yanıt)'
+        });
+
+        return { success: false, error: friendlyError };
+    }
+
+    window.addEventListener('error', function (event) {
+        reportClientError('window_error', event.message || 'JS çalışma zamanı hatası', {
+            filename: event.filename || '',
+            lineno: event.lineno || 0,
+            colno: event.colno || 0
+        });
+    });
+
+    window.addEventListener('unhandledrejection', function (event) {
+        const reason = event.reason;
+        const msg = reason && reason.message ? reason.message : String(reason || 'Unhandled Promise Rejection');
+        reportClientError('unhandled_rejection', msg);
+    });
+
+    // -----------------------------------------------------------------
     // 4. Canlı Dosya Yükleme Önizleme Mekanizması
     // -----------------------------------------------------------------
     function setupImagePreview(inputId, previewBoxId, previewImgId, infoId) {
@@ -163,6 +259,15 @@ document.addEventListener('DOMContentLoaded', function () {
                 reader.onload = function (e) {
                     img.setAttribute('src', e.target.result);
                     box.style.display = 'block';
+                };
+                reader.onerror = function () {
+                    const errMsg = reader.error ? reader.error.message : 'Dosya tarayıcıda okunamadı';
+                    reportClientError('file_reader', errMsg, {
+                        fileName: file.name,
+                        fileSize: file.size,
+                        fileType: file.type
+                    });
+                    showToast('Seçilen görsel cihazınızda okunamadı. Lütfen başka bir görsel deneyiniz.', 'error');
                 };
                 reader.readAsDataURL(file);
             } else {
@@ -320,7 +425,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 body: formData,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             });
-            const data = await res.json();
+            const data = await parseAjaxResponse(res, actionName);
             if (data.success) {
                 showToast(data.message, 'success');
                 if (itemType === 'slide') {
@@ -329,10 +434,11 @@ document.addEventListener('DOMContentLoaded', function () {
                     getAnnouncements();
                 }
             } else {
-                showToast(data.message || 'İşlem gerçekleştirilemedi.', 'error');
+                showToast(data.error || data.message || 'İşlem gerçekleştirilemedi.', 'error');
             }
         } catch (err) {
             console.error('[UniPano] Durum değiştirilemedi:', err);
+            reportClientError('toggle_status', err.message || 'Bağlantı hatası', { targetAction: actionName });
             showToast('Bağlantı hatası oluştu.', 'error');
         } finally {
             toggleBtn.disabled = false;
@@ -362,7 +468,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 body: formData,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             });
-            const data = await res.json();
+            const data = await parseAjaxResponse(res, actionName);
             if (data.success) {
                 showToast(data.message, 'success');
                 if (itemType === 'slide') {
@@ -371,10 +477,11 @@ document.addEventListener('DOMContentLoaded', function () {
                     getAnnouncements();
                 }
             } else {
-                showToast(data.message || 'Sıralama güncellenemedi.', 'error');
+                showToast(data.error || data.message || 'Sıralama güncellenemedi.', 'error');
             }
         } catch (err) {
             console.error('[UniPano] Sıralama güncellenemedi:', err);
+            reportClientError('update_order', err.message || 'Bağlantı hatası', { targetAction: actionName });
             showToast('Bağlantı hatası oluştu.', 'error');
         }
     });
@@ -420,13 +527,13 @@ document.addEventListener('DOMContentLoaded', function () {
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 });
 
-                const res = await response.json();
+                const res = await parseAjaxResponse(response, functionName);
                 confirmDeleteBtn.disabled = false;
                 confirmDeleteBtn.textContent = 'Evet, Sil';
                 hideModal('#confirmDeleteModal');
 
-                if (res.error) {
-                    showToast(res.error, 'error');
+                if (res.error || res.success === false) {
+                    showToast(res.error || res.message || 'Silme işlemi başarısız.', 'error');
                 } else {
                     showToast("Kayıt başarıyla silindi.", 'success');
                     if (functionName === 'deleteSlide') getSlides();
@@ -437,6 +544,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 confirmDeleteBtn.disabled = false;
                 confirmDeleteBtn.textContent = 'Evet, Sil';
                 hideModal('#confirmDeleteModal');
+                reportClientError('delete_item', err.message || 'Silme bağlantı hatası', { targetAction: functionName });
                 showToast("Silme işlemi sırasında bağlantı hatası oluştu.", 'error');
             }
         });
@@ -456,6 +564,14 @@ document.addEventListener('DOMContentLoaded', function () {
             formData.append('functionName', functionName);
             formData.append('csrf_token', getCsrfToken());
 
+            const fileInput = form.querySelector('input[type="file"]');
+            const selectedFile = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+            const fileMeta = selectedFile ? {
+                fileName: selectedFile.name,
+                fileSize: selectedFile.size,
+                fileType: selectedFile.type
+            } : null;
+
             const submitBtn = form.querySelector('button[type="submit"]');
             const originalBtnText = submitBtn ? submitBtn.textContent : 'Kaydet';
             if (submitBtn) {
@@ -470,14 +586,15 @@ document.addEventListener('DOMContentLoaded', function () {
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 });
 
-                const res = await response.json();
+                const res = await parseAjaxResponse(response, functionName);
                 if (submitBtn) {
                     submitBtn.disabled = false;
                     submitBtn.textContent = originalBtnText;
                 }
 
-                if (res.error) {
-                    showToast(res.error, 'error');
+                const errMsg = res.error || (res.success === false ? res.message : null);
+                if (errMsg) {
+                    showToast(errMsg, 'error');
                 } else {
                     hideModal('#' + modalId);
                     form.reset();
@@ -492,6 +609,10 @@ document.addEventListener('DOMContentLoaded', function () {
                     submitBtn.disabled = false;
                     submitBtn.textContent = originalBtnText;
                 }
+                reportClientError('form_submit', err.message || 'Sunucu bağlantı hatası', {
+                    targetAction: functionName,
+                    file: fileMeta
+                });
                 showToast("İşlem sırasında sunucu bağlantı hatası oluştu.", 'error');
             }
         });
@@ -890,12 +1011,16 @@ document.addEventListener('DOMContentLoaded', function () {
         const tableBody = document.getElementById('logTableBody');
         const countBadge = document.getElementById('logCountBadge');
         const fileSelect = document.getElementById('logFileSelect');
+        const fileMeta = document.getElementById('logFileMeta');
+        const limitSelect = document.getElementById('logLimitSelect');
         const downloadBtn = document.getElementById('downloadLogBtn');
 
         if (!tableBody) return;
 
         const formData = new FormData();
         formData.append('functionName', 'getLogs');
+        formData.append('csrf_token', getCsrfToken());
+        formData.append('limit', limitSelect ? limitSelect.value : '200');
         if (file) {
             formData.append('file', file);
         }
@@ -907,16 +1032,25 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             }
         })
-        .then(res => res.json())
+        .then(res => parseAjaxResponse(res, 'getLogs'))
         .then(res => {
-            if (!res || !res.logs) {
+            if (!res || res.error || res.success === false) {
+                const errMsg = (res && (res.error || res.message)) ? (res.error || res.message) : 'Günlükler alınamadı.';
+                tableBody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-danger">' + escapeHtml(errMsg) + '</td></tr>';
+                if (countBadge) countBadge.textContent = '0';
+                return;
+            }
+
+            if (!res.logs) {
                 tableBody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">Günlük kaydı bulunamadı.</td></tr>';
+                if (countBadge) countBadge.textContent = '0';
                 return;
             }
 
             cachedLogs = res.logs;
 
             // Dosya dropdown'ını güncelle
+            let selectedFileMeta = null;
             if (fileSelect && res.files && res.files.length > 0) {
                 fileSelect.innerHTML = '';
                 res.files.forEach((f, idx) => {
@@ -925,9 +1059,16 @@ document.addEventListener('DOMContentLoaded', function () {
                     opt.textContent = f.filename + ' (' + f.sizeHuman + ' - ' + f.modifiedAt + ')';
                     if ((!file && idx === 0) || (file && file === f.filename)) {
                         opt.selected = true;
+                        selectedFileMeta = f;
                     }
                     fileSelect.appendChild(opt);
                 });
+            }
+
+            if (fileMeta) {
+                fileMeta.textContent = selectedFileMeta
+                    ? (selectedFileMeta.filename + ' · ' + selectedFileMeta.sizeHuman + ' · Son güncelleme: ' + selectedFileMeta.modifiedAt)
+                    : '';
             }
 
             const activeFile = (fileSelect && fileSelect.value) ? fileSelect.value : '';
@@ -939,6 +1080,7 @@ document.addEventListener('DOMContentLoaded', function () {
         })
         .catch(err => {
             console.error('[UniPano] Log loading error:', err);
+            reportClientError('load_logs', err.message || 'Log yükleme hatası', { targetAction: 'getLogs' });
             tableBody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-danger">Loglar yüklenirken bir hata oluştu.</td></tr>';
         });
     }
@@ -952,7 +1094,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!tableBody) return;
 
         let filtered = cachedLogs.filter(item => {
-            if (levelFilter !== 'ALL') {
+            if (levelFilter === 'ALL_ERRORS') {
+                const lvl = (item.level || '').toUpperCase();
+                if (!['WARNING', 'ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY'].includes(lvl)) {
+                    return false;
+                }
+            } else if (levelFilter !== 'ALL') {
                 const lvl = (item.level || '').toUpperCase();
                 const ch = (item.channel || '').toUpperCase();
                 if (lvl !== levelFilter && ch !== levelFilter) {
@@ -1003,6 +1150,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     document.getElementById('logFileSelect')?.addEventListener('change', function () {
         loadLogs(this.value);
+    });
+
+    document.getElementById('logLimitSelect')?.addEventListener('change', function () {
+        const fileSelect = document.getElementById('logFileSelect');
+        loadLogs(fileSelect ? fileSelect.value : '');
     });
 
     document.getElementById('logLevelFilter')?.addEventListener('change', renderLogs);
@@ -1255,7 +1407,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             }
         })
-        .then(res => res.json())
+        .then(res => parseAjaxResponse(res, 'testTinyPng'))
         .then(data => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
@@ -1268,15 +1420,17 @@ document.addEventListener('DOMContentLoaded', function () {
                     showToast('TinyPNG API bağlantısı doğrulandı ve .env dosyasına kaydedildi!', 'success');
                     loadSettings(); // Sistem durumu rozetlerini ve inputları anında güncelle
                 } else {
+                    const errText = data.error || data.message || 'Hata oluştu.';
                     resultDiv.className = 'alert alert-danger py-2 px-3 small mb-2';
-                    resultDiv.innerHTML = '<strong>❌ Bağlantı Başarısız:</strong> ' + escapeHtml(data.message || 'Hata oluştu.');
-                    showToast('TinyPNG API bağlantısı başarısız.', 'error');
+                    resultDiv.innerHTML = '<strong>❌ Bağlantı Başarısız:</strong> ' + escapeHtml(errText);
+                    showToast(errText, 'error');
                 }
             }
         })
         .catch(err => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
+            reportClientError('test_tinypng', err.message || 'İletişim hatası', { targetAction: 'testTinyPng' });
             if (resultDiv) {
                 resultDiv.classList.remove('d-none');
                 resultDiv.className = 'alert alert-danger py-2 px-3 small mb-2';
@@ -1338,7 +1492,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             }
         })
-        .then(res => res.json())
+        .then(res => parseAjaxResponse(res, 'testShortener'))
         .then(data => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
@@ -1351,15 +1505,17 @@ document.addEventListener('DOMContentLoaded', function () {
                     showToast('Kısaltma servis bağlantısı doğrulandı ve kaydedildi!', 'success');
                     loadSettings(); // Rozetleri ve ayarları güncelle
                 } else {
+                    const errText = data.error || data.message || 'Hata oluştu.';
                     resultDiv.className = 'alert alert-danger py-2 px-3 small mb-2';
-                    resultDiv.innerHTML = '<strong>❌ Bağlantı Hatası:</strong> ' + escapeHtml(data.message || 'Hata oluştu.');
-                    showToast('Kısaltma bağlantısı başarısız.', 'error');
+                    resultDiv.innerHTML = '<strong>❌ Bağlantı Hatası:</strong> ' + escapeHtml(errText);
+                    showToast(errText, 'error');
                 }
             }
         })
         .catch(err => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
+            reportClientError('test_shortener', err.message || 'İletişim hatası', { targetAction: 'testShortener' });
             if (resultDiv) {
                 resultDiv.classList.remove('d-none');
                 resultDiv.className = 'alert alert-danger py-2 px-3 small mb-2';
@@ -1388,7 +1544,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             }
         })
-        .then(res => res.json())
+        .then(res => parseAjaxResponse(res, 'regenerateQr'))
         .then(data => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
@@ -1400,15 +1556,17 @@ document.addEventListener('DOMContentLoaded', function () {
                     resultDiv.innerHTML = '<strong>✅ Tamamlandı:</strong> ' + escapeHtml(data.message);
                     showToast(data.message, 'success');
                 } else {
+                    const errText = data.error || data.message || 'Hata oluştu.';
                     resultDiv.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
-                    resultDiv.innerHTML = '<strong>❌ Hata:</strong> ' + escapeHtml(data.message || 'Hata oluştu.');
-                    showToast('QR kodlar yeniden üretilemedi.', 'error');
+                    resultDiv.innerHTML = '<strong>❌ Hata:</strong> ' + escapeHtml(errText);
+                    showToast(errText, 'error');
                 }
             }
         })
         .catch(err => {
             btn.disabled = false;
             btn.innerHTML = origHtml;
+            reportClientError('regenerate_qr', err.message || 'İletişim hatası', { targetAction: 'regenerateQr' });
             if (resultDiv) {
                 resultDiv.classList.remove('d-none');
                 resultDiv.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
@@ -1444,7 +1602,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             }
         })
-        .then(res => res.json())
+        .then(res => parseAjaxResponse(res, 'saveSettings'))
         .then(data => {
             triggerBtn.disabled = false;
             triggerBtn.innerHTML = origHtml;
@@ -1453,12 +1611,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 showToast(data.message || 'Ayarlar başarıyla güncellendi.', 'success');
                 loadSettings();
             } else {
-                showToast(data.message || 'Ayarlar kaydedilemedi.', 'error');
+                showToast(data.error || data.message || 'Ayarlar kaydedilemedi.', 'error');
             }
         })
         .catch(err => {
             triggerBtn.disabled = false;
             triggerBtn.innerHTML = origHtml;
+            reportClientError('save_settings', err.message || 'Sunucu hatası', { targetAction: 'saveSettings' });
             showToast('Sunucu hatası: ' + err.message, 'error');
         });
     }

@@ -13,7 +13,7 @@ use App\Middlewares\CsrfMiddleware;
 use App\Repositories\AnnouncementRepository;
 use App\Services\QrAnalyticsService;
 use App\Validators\AnnouncementValidator;
-use Exception;
+use Throwable;
 
 class AnnouncementController
 {
@@ -52,9 +52,9 @@ class AnnouncementController
             $id = $this->announcementRepository->create($dto, $qrData['qrSvg'], $qrData['shortCode'], $qrData['externalShortUrl'] ?? null);
             Logger::audit("Yeni kayan duyuru oluşturuldu", ['id' => $id, 'title' => $dto->title]);
             Response::success('Duyuru başarıyla eklendi.', ['id' => $id]);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, 'Kayan duyuru oluşturulurken hata');
-            Response::error($e->getMessage());
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 
@@ -95,9 +95,9 @@ class AnnouncementController
             $this->announcementRepository->update($dto, $qrSvg, $shortCode, $externalShortUrl);
             Logger::audit("Kayan duyuru güncellendi", ['id' => $dto->id, 'title' => $dto->title]);
             Response::success('Duyuru başarıyla güncellendi.');
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, 'Kayan duyuru güncellenirken hata');
-            Response::error($e->getMessage());
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 

@@ -28,8 +28,28 @@ class Response
     /**
      * Hatalı JSON yanıtı
      */
-    public static function error(string $message = 'Bir hata oluştu', int $statusCode = 400, array $extra = []): void
+    public static function error(string $message = 'Bir hata oluştu', int $statusCode = 400, array $extra = [], bool $log = true): void
     {
+        if ($log) {
+            $context = [
+                'status' => $statusCode,
+                'action' => $_POST['functionName'] ?? $_POST['action'] ?? $_GET['functionName'] ?? $_GET['action'] ?? null,
+            ];
+            if (!empty($extra['log_context']) && is_array($extra['log_context'])) {
+                $context = array_merge($context, $extra['log_context']);
+                unset($extra['log_context']);
+            }
+            $context = array_filter($context, static fn($v) => $v !== null && $v !== '');
+
+            if ($statusCode >= 500) {
+                Logger::channel('app')->error("HTTP {$statusCode} Sunucu Hatası: {$message}", $context);
+            } else {
+                Logger::channel('app')->warning("HTTP {$statusCode} Hata Yanıtı: {$message}", $context);
+            }
+        } else {
+            unset($extra['log_context']);
+        }
+
         self::json(array_merge(['success' => false, 'error' => $message], $extra), $statusCode);
     }
 

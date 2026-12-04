@@ -68,10 +68,16 @@ class Router
             }
 
             // Parametreli rota deseni ({param} -> (?P<param>[^/]+))
-            $pattern = preg_replace('/\{([a-zA-Z0-9_]+)\}/', '(?P<$1>[^/]+)', $route['path']);
-            $pattern = '#^' . $pattern . '$#';
+            if (str_contains($route['path'], '{')) {
+                $pattern = preg_replace('/\{([a-zA-Z0-9_]+)\}/', '(?P<$1>[^/]+)', $route['path']);
+                $pattern = '#^' . $pattern . '$#';
+                $matched = (bool)preg_match($pattern, $normalizedUri, $matches);
+            } else {
+                $matches = [];
+                $matched = ($route['path'] === $normalizedUri);
+            }
 
-            if (preg_match($pattern, $normalizedUri, $matches)) {
+            if ($matched) {
                 $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
 
                 // 1. Rota Middleware Zincirini Çalıştır
@@ -99,9 +105,17 @@ class Router
         }
 
         // Eşleşen rota bulunamadı -> 404
+        if ($request->expectsJson() || str_starts_with($normalizedUri, '/admin')) {
+            Logger::channel('app')->warning("Eşleşmeyen rota (404): {$requestMethod} {$normalizedUri}", [
+                'ip' => $request->getIp(),
+                'method' => $requestMethod,
+                'uri' => $normalizedUri,
+            ]);
+        }
+
         http_response_code(404);
-        if ($request->isAjax()) {
-            Response::error('İstenen sayfa veya uç nokta (endpoint) bulunamadı.', 404);
+        if ($request->expectsJson()) {
+            Response::error('İstenen sayfa veya uç nokta (endpoint) bulunamadı.', 404, [], false);
         } else {
             if (View::exists('errors.404')) {
                 View::render('errors.404');

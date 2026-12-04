@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Config;
+use App\Core\Logger;
 use Exception;
 
 class FileUploadService
@@ -20,27 +21,42 @@ class FileUploadService
      */
     public function uploadImage(array $file): string
     {
+        if (isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_OK) {
+            $errCode = (int)$file['error'];
+            $errMap = [
+                UPLOAD_ERR_INI_SIZE => 'Dosya boyutu sunucu PHP limitini (upload_max_filesize) aşıyor.',
+                UPLOAD_ERR_FORM_SIZE => 'Dosya boyutu form limitini aşıyor.',
+                UPLOAD_ERR_PARTIAL => 'Dosya yalnızca kısmen yüklenebildi.',
+                UPLOAD_ERR_NO_FILE => 'Hiçbir dosya yüklenmedi.',
+                UPLOAD_ERR_NO_TMP_DIR => 'Sunucuda geçici yükleme klasörü eksik.',
+                UPLOAD_ERR_CANT_WRITE => 'Dosya diske yazılamadı.',
+                UPLOAD_ERR_EXTENSION => 'Bir PHP eklentisi dosya yüklemesini engelledi.',
+            ];
+            throw new Exception($errMap[$errCode] ?? "Dosya yükleme hatası (Kod: {$errCode}).");
+        }
+
         if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
             throw new Exception("Yüklenecek geçerli bir dosya bulunamadı.");
         }
 
-        if ($file['size'] > Config::MAX_IMAGE_SIZE_BYTES) {
-            throw new Exception("Dosya boyutu çok büyük (Maksimum 10MB).");
+        if (($file['size'] ?? 0) > Config::MAX_IMAGE_SIZE_BYTES) {
+            $sizeMb = round(((int)$file['size']) / 1048576, 2);
+            throw new Exception("Dosya boyutu çok büyük ({$sizeMb} MB, Maksimum 10MB).");
         }
 
         // Uzantı kontrolü
-        $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        $extension = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
         if (!in_array($extension, Config::ALLOWED_IMAGE_EXTENSIONS, true)) {
-            throw new Exception("Geçersiz dosya uzantısı. Sadece JPG, PNG, GIF veya WEBP yüklenebilir.");
+            throw new Exception("Geçersiz dosya uzantısı (.{$extension}). Sadece JPG, PNG, GIF veya WEBP yüklenebilir.");
         }
 
         // Gerçek MIME kontrolü (finfo)
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
+        $mime = $finfo !== false ? (string)finfo_file($finfo, $file['tmp_name']) : '';
+        unset($finfo);
 
         if (!in_array($mime, Config::ALLOWED_IMAGE_MIMES, true)) {
-            throw new Exception("Geçersiz dosya formatı. Gerçek bir görsel dosyası seçiniz.");
+            throw new Exception("Geçersiz dosya formatı ({$mime}). Gerçek bir görsel dosyası (JPG, PNG, GIF, WEBP) seçiniz.");
         }
 
         // Benzersiz rastgele dosya adı üretimi
@@ -48,15 +64,24 @@ class FileUploadService
         $targetPath = Config::UPLOAD_DIR . $newFilename;
 
         if (!is_dir(Config::UPLOAD_DIR)) {
-            mkdir(Config::UPLOAD_DIR, 0775, true);
+            if (!@mkdir(Config::UPLOAD_DIR, 0775, true) && !is_dir(Config::UPLOAD_DIR)) {
+                throw new Exception("Yükleme dizini oluşturulamadı: " . Config::UPLOAD_DIR);
+            }
         }
 
         if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
-            throw new Exception("Dosya sunucuya taşınırken bir hata oluştu.");
+            throw new Exception("Dosya sunucuya taşınırken bir hata oluştu (Dizin yazma yetkisini kontrol ediniz).");
         }
 
         // Otomatik Görsel Optimizasyonu ve Boyutlandırma (TinyPNG + GD Hibrit)
-        $this->imageOptimizerService->optimize($targetPath);
+        $optResult = $this->imageOptimizerService->optimize($targetPath);
+        if (empty($optResult['success'])) {
+            Logger::channel('app')->warning('Görsel yüklendi ancak optimizasyon tamamlanamadı', [
+                'file' => $newFilename,
+                'driver' => $optResult['driver'] ?? 'unknown',
+                'message' => $optResult['message'] ?? '',
+            ]);
+        }
 
         // Web üzerinden erişilebilir göreceli yol
         return Config::UPLOAD_URL_PREFIX . $newFilename;

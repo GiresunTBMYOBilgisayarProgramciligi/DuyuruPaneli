@@ -25,7 +25,7 @@ class CsrfMiddleware
                     'ip' => $request->getIp(),
                     'uri' => $_SERVER['REQUEST_URI'] ?? ''
                 ]);
-                Response::error('Geçersiz veya süresi dolmuş CSRF güvenlik anahtarı.', 403);
+                Response::error('Geçersiz veya süresi dolmuş CSRF güvenlik anahtarı.', 403, [], false);
             }
         }
     }

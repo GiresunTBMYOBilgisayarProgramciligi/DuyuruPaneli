@@ -26,6 +26,7 @@ class Logger
     private static ?RotatingFileHandler $sharedHandler = null;
     private static bool $handlersRegistered = false;
     private static bool $pruned = false;
+    private static string $memoryReserve = '';
 
     private function __construct()
     {
@@ -88,7 +89,7 @@ class Logger
             $formatter = new LineFormatter(
                 "[%datetime%] [%channel%] %level_name%: %message% %context% %extra%\n",
                 'Y-m-d H:i:s',
-                true,
+                false,
                 true
             );
             self::$sharedHandler->setFormatter($formatter);
@@ -129,7 +130,7 @@ class Logger
                 $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
                 $extra['ip'] = trim(explode(',', $ip)[0]);
 
-                if (class_exists(Session::class) && Session::isLoggedIn()) {
+                if (class_exists(Session::class) && session_status() === PHP_SESSION_ACTIVE && Session::isLoggedIn()) {
                     $userId = Session::getUserId();
                     if ($userId !== null) {
                         $extra['user_id'] = $userId;
@@ -142,6 +143,20 @@ class Logger
 
                 if (isset($_SERVER['REQUEST_URI'])) {
                     $extra['uri'] = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?? '/';
+                }
+
+                $action = $_POST['functionName'] ?? $_POST['action'] ?? $_GET['functionName'] ?? $_GET['action'] ?? null;
+                if (is_string($action) && $action !== '') {
+                    $extra['action'] = $action;
+                }
+
+                if (isset($_SERVER['CONTENT_LENGTH']) && (int)$_SERVER['CONTENT_LENGTH'] > 0) {
+                    $extra['content_length'] = (int)$_SERVER['CONTENT_LENGTH'];
+                }
+
+                if (!empty($_SERVER['HTTP_USER_AGENT'])) {
+                    $ua = (string)$_SERVER['HTTP_USER_AGENT'];
+                    $extra['ua'] = strlen($ua) > 180 ? substr($ua, 0, 180) . '...' : $ua;
                 }
             }
 
@@ -275,13 +290,27 @@ class Logger
             $context['exception_class'] = get_class($e);
             $context['code'] = $e->getCode();
             $context['file'] = $e->getFile() . ':' . $e->getLine();
-            
-            $msg = empty($customMessage) 
-                ? "İstisna Hatası: {$e->getMessage()}" 
+
+            $frames = [];
+            foreach (array_slice($e->getTrace(), 0, 5) as $frame) {
+                $loc = isset($frame['file']) ? basename((string)$frame['file']) . ':' . ($frame['line'] ?? '?') : '[internal]';
+                $fn = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
+                $frames[] = "{$loc} {$fn}()";
+            }
+            if (!empty($frames)) {
+                $context['trace'] = implode(' <- ', $frames);
+            }
+
+            $msg = empty($customMessage)
+                ? "İstisna Hatası: {$e->getMessage()}"
                 : "{$customMessage}: {$e->getMessage()}";
 
             self::channel('app')->error($msg, $context);
         } catch (Throwable $loggingEx) {
+            self::writeFallbackLine('app', 'ERROR', ($customMessage ?: 'Exception') . ': ' . $e->getMessage(), [
+                'file' => $e->getFile() . ':' . $e->getLine(),
+                'log_error' => $loggingEx->getMessage(),
+            ]);
             error_log("UniPano Exception Log Fail: " . $e->getMessage() . " | " . $loggingEx->getMessage());
         }
     }
@@ -322,59 +351,151 @@ class Logger
         }
         self::$handlersRegistered = true;
 
+        // Bellek taşması (OOM) durumunda shutdown handler'ın log yazabilmesi için tampon ayır
+        self::$memoryReserve = str_repeat(' ', 65536);
+
         // 1. PHP Hataları ve Uyarıları Yakalayıcısı
-        set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+        set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
             if (!(error_reporting() & $severity)) {
-                return false;
+                return true;
             }
+
+            static $handling = false;
+            if ($handling) {
+                return true;
+            }
+            $handling = true;
 
             try {
                 $context = ['file' => "{$file}:{$line}", 'severity' => $severity];
 
                 if (in_array($severity, [E_USER_ERROR, E_RECOVERABLE_ERROR], true)) {
                     self::channel('system')->error("PHP Hatası: {$message}", $context);
-                } elseif (in_array($severity, [E_WARNING, E_USER_WARNING], true)) {
+                    $handling = false;
+                    throw new \ErrorException($message, 0, $severity, $file, $line);
+                } elseif (in_array($severity, [E_WARNING, E_USER_WARNING, E_CORE_WARNING, E_COMPILE_WARNING], true)) {
                     self::channel('system')->warning("PHP Uyarısı: {$message}", $context);
                 } else {
                     self::channel('system')->notice("PHP Notu: {$message}", $context);
                 }
+            } catch (\ErrorException $e) {
+                $handling = false;
+                throw $e;
             } catch (Throwable) {
                 // Sonsuz döngü engeli
+            } finally {
+                $handling = false;
             }
 
-            return false;
+            // true dönerek PHP'nin varsayılan HTML hata çıktısının JSON yanıtlarını bozmasını engelle
+            return true;
         });
 
         // 2. Yakalanamayan İstisnalar (Uncaught Exceptions)
-        set_exception_handler(function (Throwable $e): void {
-            try {
-                self::exception($e, "Yakalanamayan İstisna (Uncaught Exception)");
-            } catch (Throwable) {
-                error_log("Kritik Log Hatası: " . $e->getMessage());
-            }
+        set_exception_handler(static function (Throwable $e): void {
+            self::exception($e, "Yakalanamayan İstisna (Uncaught Exception)");
 
             if (PHP_SAPI !== 'cli') {
                 if (!headers_sent()) {
                     http_response_code(500);
                 }
-                echo "<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>Sistem Hatası</title></head><body style='font-family:sans-serif;text-align:center;padding:50px;'><h1>500 - Bir Sistem Hatası Oluştu</h1><p>İşlem sırasında beklenmeyen bir hata meydana geldi. Olay teknik ekibe iletildi.</p><a href='/'>Ana Sayfa</a></body></html>";
+                if (self::isJsonRequest()) {
+                    if (!headers_sent()) {
+                        header('Content-Type: application/json; charset=utf-8');
+                    }
+                    echo json_encode([
+                        'success' => false,
+                        'error' => 'Bir sunucu hatası meydana geldi. Olay sistem günlüklerine kaydedildi.'
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                } else {
+                    echo "<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>Sistem Hatası</title></head><body style='font-family:sans-serif;text-align:center;padding:50px;'><h1>500 - Bir Sistem Hatası Oluştu</h1><p>İşlem sırasında beklenmeyen bir hata meydana geldi. Olay teknik ekibe iletildi.</p><a href='/'>Ana Sayfa</a></body></html>";
+                }
             }
         });
 
         // 3. Ölümcül Kapanma Hataları (Fatal Shutdown Errors)
-        register_shutdown_function(function (): void {
+        register_shutdown_function(static function (): void {
             $error = error_get_last();
-            if ($error !== null && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
-                try {
-                    self::channel('system')->critical("Kritik Kapanma Hatası (Fatal Error): {$error['message']}", [
-                        'file' => "{$error['file']}:{$error['line']}",
-                        'type' => $error['type']
-                    ]);
-                } catch (Throwable) {
-                    error_log("Kritik Kapanma Hatası: " . $error['message']);
+            $fatalTypes = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR];
+            if ($error === null || !in_array($error['type'], $fatalTypes, true)) {
+                return;
+            }
+
+            // OOM durumunda ayrılmış belleği serbest bırak
+            self::$memoryReserve = '';
+
+            $context = [
+                'file' => "{$error['file']}:{$error['line']}",
+                'type' => $error['type'],
+                'memory_peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+            ];
+            $msg = "Kritik Kapanma Hatası (Fatal Error): {$error['message']}";
+
+            try {
+                self::channel('system')->critical($msg, $context);
+            } catch (Throwable) {
+                self::writeFallbackLine('system', 'CRITICAL', $msg, $context);
+                error_log($msg . ' in ' . $context['file']);
+            }
+
+            if (PHP_SAPI !== 'cli' && !headers_sent()) {
+                http_response_code(500);
+                if (self::isJsonRequest()) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode([
+                        'success' => false,
+                        'error' => 'Sunucu işlem sırasında kritik bir hata ile karşılaştı. Detaylar sistem günlüklerine kaydedildi.'
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                } else {
+                    echo "<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>Kritik Sistem Hatası</title></head><body style='font-family:sans-serif;text-align:center;padding:50px;'><h1>500 - Kritik Sistem Hatası</h1><p>İşlem sırasında kritik bir sunucu hatası meydana geldi. Olay teknik ekibe iletildi.</p><a href='/'>Ana Sayfa</a></body></html>";
                 }
             }
         });
+    }
+
+    /**
+     * İsteğin JSON yanıt bekleyip beklemediğini kontrol eder
+     */
+    private static function isJsonRequest(): bool
+    {
+        $requestedWith = $_SERVER['HTTP_X_REQUESTED_WITH'] ?? '';
+        if (strcasecmp($requestedWith, 'xmlhttprequest') === 0) {
+            return true;
+        }
+        $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+        if (str_contains($accept, 'application/json')) {
+            return true;
+        }
+        $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
+        return str_starts_with($uri, '/admin/ajax')
+            || str_starts_with($uri, '/api/')
+            || $uri === '/ajax.php';
+    }
+
+    /**
+     * Monolog başarısız olduğunda (ör. bellek yetersizliği) doğrudan log dosyasına yazar
+     */
+    private static function writeFallbackLine(string $channel, string $level, string $message, array $context = []): void
+    {
+        try {
+            $logDir = rtrim(Config::LOG_DIR, '/');
+            if (!is_dir($logDir)) {
+                @mkdir($logDir, 0777, true);
+            }
+            $filePrefix = defined('App\Config::LOG_FILE_PREFIX') ? Config::LOG_FILE_PREFIX : 'unipano';
+            $filePath = $logDir . '/' . $filePrefix . '-' . date('Y-m') . '.log';
+            $cleanMsg = str_replace(["\r", "\n"], ' ', $message);
+            $ctxJson = !empty($context) ? json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '{}';
+            $extra = [
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1',
+                'uri' => parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/',
+            ];
+            $extraJson = json_encode($extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $line = sprintf("[%s] [%s] %s: %s %s %s\n", date('Y-m-d H:i:s'), $channel, strtoupper($level), $cleanMsg, $ctxJson, $extraJson);
+            @file_put_contents($filePath, $line, FILE_APPEND | LOCK_EX);
+        } catch (Throwable) {
+            // Son çare sessizce geç
+        }
     }
 
     /**
@@ -395,7 +516,10 @@ class Logger
         }
 
         // Yeniden eskiye doğru sırala
-        usort($files, static fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
+        usort($files, static function (string $a, string $b): int {
+            $cmp = (filemtime($b) ?: 0) <=> (filemtime($a) ?: 0);
+            return $cmp !== 0 ? $cmp : strcmp(basename($b), basename($a));
+        });
 
         $result = [];
         foreach ($files as $filePath) {
@@ -412,21 +536,24 @@ class Logger
     }
 
     /**
-     * Belirtilen log dosyasından son N satırı ayrıştırarak döndürür
-     * 
+     * Belirtilen log dosyasından son N satırı bellek dostu şekilde ayrıştırarak döndürür
+     *
      * @return array<int, array{raw: string, datetime: string, channel: string, level: string, message: string}>
      */
     public static function readLogLines(string $filename = '', int $limit = 200): array
     {
         $logDir = rtrim(Config::LOG_DIR, '/');
-        
+
         if (empty($filename)) {
             // En güncel log dosyasını al
             $files = glob("{$logDir}/*.log");
             if (empty($files)) {
                 return [];
             }
-            usort($files, static fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
+            usort($files, static function (string $a, string $b): int {
+                $cmp = (filemtime($b) ?: 0) <=> (filemtime($a) ?: 0);
+                return $cmp !== 0 ? $cmp : strcmp(basename($b), basename($a));
+            });
             $filePath = $files[0];
         } else {
             // Path traversal önlemi
@@ -438,13 +565,12 @@ class Logger
             return [];
         }
 
-        $lines = file($filePath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if ($lines === false) {
+        $sliced = self::tailFileLines($filePath, max(1, $limit));
+        if (empty($sliced)) {
             return [];
         }
 
-        // Son $limit kadar satırı al ve tersine çevir (en güncel en üstte)
-        $sliced = array_slice($lines, -$limit);
+        // En güncel en üstte
         $sliced = array_reverse($sliced);
 
         $parsed = [];
@@ -471,6 +597,58 @@ class Logger
         }
 
         return $parsed;
+    }
+
+    /**
+     * Büyük log dosyalarını belleğe tamamen yüklemeden son N satırı okur
+     *
+     * @return array<int, string>
+     */
+    private static function tailFileLines(string $filePath, int $limit): array
+    {
+        $handle = @fopen($filePath, 'rb');
+        if ($handle === false) {
+            return [];
+        }
+
+        try {
+            if (fseek($handle, 0, SEEK_END) !== 0) {
+                return [];
+            }
+            $fileSize = ftell($handle);
+            if ($fileSize === false || $fileSize === 0) {
+                return [];
+            }
+
+            $chunkSize = 8192;
+            $pos = $fileSize;
+            $buffer = '';
+            $lineCount = 0;
+
+            while ($pos > 0 && $lineCount <= $limit) {
+                $readSize = min($chunkSize, $pos);
+                $pos -= $readSize;
+                fseek($handle, $pos, SEEK_SET);
+                $chunk = fread($handle, $readSize);
+                if ($chunk === false) {
+                    break;
+                }
+                $buffer = $chunk . $buffer;
+                $lineCount = substr_count($buffer, "\n");
+            }
+
+            $rawLines = explode("\n", str_replace("\r\n", "\n", $buffer));
+            $nonEmpty = [];
+            foreach ($rawLines as $line) {
+                if ($line !== '') {
+                    $nonEmpty[] = $line;
+                }
+            }
+
+            return array_slice($nonEmpty, -$limit);
+        } finally {
+            fclose($handle);
+        }
     }
 
     private static function formatBytes(int $bytes): string

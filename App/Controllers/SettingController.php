@@ -14,7 +14,7 @@ use App\Services\QrAnalyticsService;
 use App\Services\SettingService;
 use App\Services\UrlShortenerService;
 use App\Validators\SettingValidator;
-use Exception;
+use Throwable;
 
 class SettingController
 {
@@ -93,9 +93,9 @@ class SettingController
             ]);
 
             Response::success('Sistem ayarları başarıyla kaydedildi.');
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, "Ayarlar kaydedilirken hata oluştu");
-            Response::error('Ayarlar kaydedilirken bir hata oluştu: ' . $e->getMessage());
+            Response::error('Ayarlar kaydedilirken bir hata oluştu: ' . $e->getMessage(), 400, [], false);
         }
     }
 
@@ -180,9 +180,9 @@ class SettingController
             Response::success("Toplam {$count} adet afiş ve duyuru QR kodu başarıyla yeniden üretildi ve optimize edildi.", [
                 'count' => $count
             ]);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, "QR kodlar yeniden üretilirken hata");
-            Response::error('QR kodlar yeniden üretilirken bir hata oluştu: ' . $e->getMessage());
+            Response::error('QR kodlar yeniden üretilirken bir hata oluştu: ' . $e->getMessage(), 400, [], false);
         }
     }
 }

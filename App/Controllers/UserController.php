@@ -11,7 +11,7 @@ use App\Middlewares\AuthMiddleware;
 use App\Middlewares\CsrfMiddleware;
 use App\Repositories\UserRepository;
 use App\Validators\UserValidator;
-use Exception;
+use Throwable;
 
 class UserController
 {
@@ -57,9 +57,9 @@ class UserController
             $id = $this->userRepository->create($dto);
             Logger::audit("Yeni kullanıcı hesabı oluşturuldu", ['id' => $id, 'userName' => $dto->userName]);
             Response::success('Kullanıcı başarıyla oluşturuldu.', ['id' => $id]);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, 'Kullanıcı oluşturulurken hata');
-            Response::error($e->getMessage());
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 
@@ -99,9 +99,9 @@ class UserController
             $this->userRepository->update($dto);
             Logger::audit("Kullanıcı hesabı güncellendi", ['id' => $dto->id, 'userName' => $dto->userName]);
             Response::success('Kullanıcı bilgileri güncellendi.');
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Logger::exception($e, 'Kullanıcı güncellenirken hata');
-            Response::error($e->getMessage());
+            Response::error($e->getMessage(), 400, [], false);
         }
     }
 

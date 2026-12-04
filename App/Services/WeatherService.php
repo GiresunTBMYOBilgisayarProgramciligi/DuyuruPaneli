@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Config;
+use App\Core\Logger;
 
 class WeatherService
 {
@@ -66,9 +67,14 @@ class WeatherService
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        $curlErr = curl_error($ch);
+        unset($ch);
 
         if ($httpCode !== 200 || !$response) {
+            Logger::channel('app')->warning('Hava durumu API isteği başarısız oldu', [
+                'http_code' => $httpCode,
+                'curl_error' => $curlErr ?: null,
+            ]);
             return null;
         }
 
