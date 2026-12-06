@@ -95,9 +95,9 @@ class SlideController
         CsrfMiddleware::handle($request);
 
         $data = $request->all();
-        $id = isset($data['id']) ? (int)$data['id'] : null;
+        $id = isset($data['id']) && is_numeric($data['id']) ? (int)$data['id'] : null;
 
-        if ($id === null) {
+        if ($id === null || $id <= 0) {
             Response::error('Geçersiz slide kimliği.');
         }
 
@@ -110,15 +110,17 @@ class SlideController
         $this->checkFileUploadError($file, 'update');
 
         $hasUploadedImage = !empty($file['tmp_name']) && is_uploaded_file($file['tmp_name']);
+        $hasExistingImage = !empty($existing->image);
         $dto = SlideDTO::fromArray($data);
 
-        $error = SlideValidator::validate($dto, true, $hasUploadedImage);
+        $error = SlideValidator::validate($dto, true, $hasUploadedImage, $hasExistingImage);
         if ($error !== null) {
             Response::error($error, 400, [
                 'log_context' => [
                     'id' => $id,
                     'title' => $dto->title,
                     'has_uploaded_image' => $hasUploadedImage,
+                    'has_existing_image' => $hasExistingImage,
                     'file_name' => $file['name'] ?? null,
                     'file_error' => $file['error'] ?? null,
                 ]
@@ -259,16 +261,7 @@ class SlideController
 
         $uploadMax = ini_get('upload_max_filesize') ?: '2M';
         $postMax = ini_get('post_max_size') ?: '8M';
-
-        $message = match ($errorCode) {
-            UPLOAD_ERR_INI_SIZE => "Seçilen görsel sunucu yükleme sınırını (upload_max_filesize: {$uploadMax}) aşıyor. Lütfen daha küçük boyutlu bir görsel yükleyiniz.",
-            UPLOAD_ERR_FORM_SIZE => 'Seçilen görsel form için izin verilen maksimum boyutu aşıyor.',
-            UPLOAD_ERR_PARTIAL => 'Görsel yüklemesi yarıda kesildi (bağlantı koptu). Lütfen tekrar deneyiniz.',
-            UPLOAD_ERR_NO_TMP_DIR => 'Sunucuda geçici yükleme dizini bulunamadı.',
-            UPLOAD_ERR_CANT_WRITE => 'Görsel sunucu diskine yazılamadı (yetki veya disk alanı sorunu).',
-            UPLOAD_ERR_EXTENSION => 'Sunucu PHP eklentisi dosya yüklemesini durdurdu.',
-            default => "Dosya yükleme sırasında beklenmeyen bir PHP hatası oluştu (Kod: {$errorCode}).",
-        };
+        $message = FileUploadService::describeUploadError($errorCode);
 
         Logger::channel('app')->error("Afiş görseli yükleme hatası ({$operation}): {$message}", [
             'upload_error_code' => $errorCode,

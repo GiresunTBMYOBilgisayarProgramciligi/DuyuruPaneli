@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use App\Config;
+use App\Core\View;
 ?>
 <!DOCTYPE html>
 <html lang="tr">
@@ -9,7 +10,7 @@ use App\Config;
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <title>404 Sayfa Bulunamadı | <?= htmlspecialchars(Config::APP_NAME, ENT_QUOTES, 'UTF-8') ?></title>
-    <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.min.css'), ENT_QUOTES, 'UTF-8') ?>">
     <style>
         body {
             background: #0f172a;

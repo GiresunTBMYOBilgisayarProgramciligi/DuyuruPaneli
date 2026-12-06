@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use App\Config;
+use App\Core\View;
 
 /** @var string $csrfToken */
 ?>
@@ -13,8 +14,8 @@ use App\Config;
     <title><?= htmlspecialchars(Config::APP_NAME, ENT_QUOTES, 'UTF-8') ?> | Yönetici Girişi</title>
     
     <!-- Bootstrap 5 CSS & Modern Admin Stilleri (NPM & Local Assets) -->
-    <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
-    <link rel="stylesheet" href="/assets/css/admin.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.min.css'), ENT_QUOTES, 'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/css/admin.css'), ENT_QUOTES, 'UTF-8') ?>">
     <link rel="shortcut icon" href="/<?= htmlspecialchars(ltrim(Config::LOGO_PATH, '/'), ENT_QUOTES, 'UTF-8') ?>"/>
 
     <style>
@@ -110,7 +111,7 @@ use App\Config;
     </div>
 </div>
 
-<script src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script src="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.bundle.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script>
     // Şifre Göster / Gizle
     document.getElementById('togglePasswordBtn').addEventListener('click', function () {

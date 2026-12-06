@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use App\Config;
+use App\Core\View;
 
 /** @var object $currentUser */
 /** @var string $csrfToken */
@@ -14,8 +15,8 @@ use App\Config;
     <title><?= htmlspecialchars(Config::APP_NAME, ENT_QUOTES, 'UTF-8') ?> — Yönetim Paneli</title>
 
     <!-- Bootstrap 5 CSS & Özel Admin Teması (NPM & Local Assets) -->
-    <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
-    <link rel="stylesheet" href="/assets/css/admin.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.min.css'), ENT_QUOTES, 'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/css/admin.css'), ENT_QUOTES, 'UTF-8') ?>">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -167,8 +168,8 @@ use App\Config;
 <?php require __DIR__ . "/partials/modals.php"; ?>
 
 <!-- 5. KÜTÜPHANELER VE SCRİPTLER (NPM & Local Assets) -->
-<script src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
-<script src="/assets/js/admin.js"></script>
+<script src="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.bundle.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+<script src="<?= htmlspecialchars(View::asset('/assets/js/admin.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 
 <script>
     // Global CSRF Token Injection

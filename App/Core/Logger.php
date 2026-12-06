@@ -499,11 +499,11 @@ class Logger
     }
 
     /**
-     * storage/logs altındaki mevcut log dosyalarının listesini döndürür
-     * 
-     * @return array<int, array{filename: string, size: int, sizeHuman: string, modifiedAt: string}>
+     * Log dosyalarını yeniden eskiye sıralı dosya yolları olarak döndürür
+     *
+     * @return array<int, string>
      */
-    public static function getLogFiles(): array
+    private static function getSortedLogFilePaths(): array
     {
         $logDir = Config::LOG_DIR;
         if (!is_dir($logDir)) {
@@ -515,11 +515,25 @@ class Logger
             return [];
         }
 
-        // Yeniden eskiye doğru sırala
         usort($files, static function (string $a, string $b): int {
             $cmp = (filemtime($b) ?: 0) <=> (filemtime($a) ?: 0);
             return $cmp !== 0 ? $cmp : strcmp(basename($b), basename($a));
         });
+
+        return $files;
+    }
+
+    /**
+     * storage/logs altındaki mevcut log dosyalarının listesini döndürür
+     * 
+     * @return array<int, array{filename: string, size: int, sizeHuman: string, modifiedAt: string}>
+     */
+    public static function getLogFiles(): array
+    {
+        $files = self::getSortedLogFilePaths();
+        if (empty($files)) {
+            return [];
+        }
 
         $result = [];
         foreach ($files as $filePath) {
@@ -545,15 +559,10 @@ class Logger
         $logDir = rtrim(Config::LOG_DIR, '/');
 
         if (empty($filename)) {
-            // En güncel log dosyasını al
-            $files = glob("{$logDir}/*.log");
+            $files = self::getSortedLogFilePaths();
             if (empty($files)) {
                 return [];
             }
-            usort($files, static function (string $a, string $b): int {
-                $cmp = (filemtime($b) ?: 0) <=> (filemtime($a) ?: 0);
-                return $cmp !== 0 ? $cmp : strcmp(basename($b), basename($a));
-            });
             $filePath = $files[0];
         } else {
             // Path traversal önlemi

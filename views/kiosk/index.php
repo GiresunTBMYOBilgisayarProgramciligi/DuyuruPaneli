@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use App\Config;
+use App\Core\View;
 
 /** @var array $slides */
 /** @var array $initialTickerData */
@@ -26,8 +27,8 @@ use App\Config;
     <title><?= htmlspecialchars(Config::INSTITUTION_NAME, ENT_QUOTES, 'UTF-8') ?> | <?= htmlspecialchars(Config::APP_NAME, ENT_QUOTES, 'UTF-8') ?></title>
 
     <!-- Bootstrap 5 CSS & Özel UniPano Kiosk Teması (NPM & Local Assets) -->
-    <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
-    <link rel="stylesheet" href="/assets/css/kiosk.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.min.css'), ENT_QUOTES, 'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(View::asset('/assets/css/kiosk.css'), ENT_QUOTES, 'UTF-8') ?>">
 </head>
 <body>
 
@@ -256,7 +257,7 @@ use App\Config;
     };
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>
-<script src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script src="<?= htmlspecialchars(View::asset('/assets/vendor/bootstrap/bootstrap.bundle.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 
 <script>
     (function () {

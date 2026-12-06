@@ -17,22 +17,31 @@ class FileUploadService
     }
 
     /**
+     * PHP dosya yükleme hata kodlarını anlaşılır Türkçe hata mesajına dönüştürür
+     */
+    public static function describeUploadError(int $errorCode): string
+    {
+        $uploadMax = ini_get('upload_max_filesize') ?: '2M';
+
+        return match ($errorCode) {
+            UPLOAD_ERR_INI_SIZE => "Seçilen görsel sunucu yükleme sınırını (upload_max_filesize: {$uploadMax}) aşıyor. Lütfen daha küçük boyutlu bir görsel yükleyiniz.",
+            UPLOAD_ERR_FORM_SIZE => 'Seçilen görsel form için izin verilen maksimum boyutu aşıyor.',
+            UPLOAD_ERR_PARTIAL => 'Görsel yüklemesi yarıda kesildi (bağlantı koptu). Lütfen tekrar deneyiniz.',
+            UPLOAD_ERR_NO_FILE => 'Hiçbir dosya yüklenmedi.',
+            UPLOAD_ERR_NO_TMP_DIR => 'Sunucuda geçici yükleme dizini bulunamadı.',
+            UPLOAD_ERR_CANT_WRITE => 'Görsel sunucu diskine yazılamadı (yetki veya disk alanı sorunu).',
+            UPLOAD_ERR_EXTENSION => 'Sunucu PHP eklentisi dosya yüklemesini durdurdu.',
+            default => "Dosya yükleme sırasında beklenmeyen bir PHP hatası oluştu (Kod: {$errorCode}).",
+        };
+    }
+
+    /**
      * Yüklenen dosyayı doğrular, benzersiz isimle kaydeder ve göreceli web yolunu döndürür
      */
     public function uploadImage(array $file): string
     {
         if (isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_OK) {
-            $errCode = (int)$file['error'];
-            $errMap = [
-                UPLOAD_ERR_INI_SIZE => 'Dosya boyutu sunucu PHP limitini (upload_max_filesize) aşıyor.',
-                UPLOAD_ERR_FORM_SIZE => 'Dosya boyutu form limitini aşıyor.',
-                UPLOAD_ERR_PARTIAL => 'Dosya yalnızca kısmen yüklenebildi.',
-                UPLOAD_ERR_NO_FILE => 'Hiçbir dosya yüklenmedi.',
-                UPLOAD_ERR_NO_TMP_DIR => 'Sunucuda geçici yükleme klasörü eksik.',
-                UPLOAD_ERR_CANT_WRITE => 'Dosya diske yazılamadı.',
-                UPLOAD_ERR_EXTENSION => 'Bir PHP eklentisi dosya yüklemesini engelledi.',
-            ];
-            throw new Exception($errMap[$errCode] ?? "Dosya yükleme hatası (Kod: {$errCode}).");
+            throw new Exception(self::describeUploadError((int)$file['error']));
         }
 
         if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {

@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Config;
+use App\Core\Logger;
 use App\Core\Request;
+use App\Core\Response;
 use App\Core\Session;
 use App\Core\View;
 use App\Middlewares\AuthMiddleware;
@@ -48,16 +50,13 @@ class AdminController
         $filename = basename($filename); // Path traversal önlemi
 
         if (empty($filename)) {
-            $files = glob(rtrim(Config::LOG_DIR, '/') . '/*.log');
+            $files = Logger::getLogFiles();
             if (empty($files)) {
                 Response::error('İndirilecek log dosyası bulunamadı.', 404);
             }
-            usort($files, static fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
-            $filePath = $files[0];
-            $filename = basename($filePath);
-        } else {
-            $filePath = rtrim(Config::LOG_DIR, '/') . '/' . $filename;
+            $filename = $files[0]['filename'];
         }
+        $filePath = rtrim(Config::LOG_DIR, '/') . '/' . $filename;
 
         if (!file_exists($filePath) || !str_ends_with($filename, '.log')) {
             Response::error('Geçersiz log dosyası.', 404);

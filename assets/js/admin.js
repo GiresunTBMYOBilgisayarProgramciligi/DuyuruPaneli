@@ -357,6 +357,13 @@ document.addEventListener('DOMContentLoaded', function () {
         const modalEl = document.querySelector(targetModalSelector);
         if (!modalEl) return;
 
+        modalEl.querySelectorAll('input[type="file"]').forEach(function (inp) {
+            inp.value = '';
+        });
+        modalEl.querySelectorAll('.file-upload-preview-box').forEach(function (box) {
+            box.style.display = 'none';
+        });
+
         Array.from(editBtn.attributes).forEach(function (attr) {
             if (attr.name.indexOf("data-bs-") === 0) {
                 const key = attr.name.replace("data-bs-", "");

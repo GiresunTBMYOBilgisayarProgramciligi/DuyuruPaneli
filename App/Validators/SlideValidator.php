@@ -7,13 +7,19 @@ use App\DTO\SlideDTO;
 
 class SlideValidator
 {
-    public static function validate(SlideDTO $dto, bool $isUpdate = false, bool $hasUploadedImage = false): ?string
-    {
-        if (empty($dto->title) && empty($dto->content) && !$hasUploadedImage && empty($dto->image) && !$dto->isYouTube()) {
+    public static function validate(
+        SlideDTO $dto,
+        bool $isUpdate = false,
+        bool $hasUploadedImage = false,
+        bool $hasExistingImage = false
+    ): ?string {
+        $hasAnyImage = $hasUploadedImage || !empty($dto->image) || ($isUpdate && $hasExistingImage);
+
+        if (empty($dto->title) && empty($dto->content) && !$hasAnyImage && !$dto->isYouTube()) {
             return "Slide için en az bir görsel, YouTube video bağlantısı, başlık veya içerik girilmelidir.";
         }
 
-        if (!$isUpdate && !$hasUploadedImage && empty($dto->image) && !$dto->isYouTube()) {
+        if (!$isUpdate && !$hasAnyImage && !$dto->isYouTube()) {
             return "Lütfen bir afiş görseli yükleyiniz veya geçerli bir YouTube video bağlantısı giriniz.";
         }
 
